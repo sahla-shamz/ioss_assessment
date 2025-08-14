@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>URL Shortener</title>
+  <style>
+    :root{
+      --bg:#0b1020; --card:#12193a; --muted:#9fb0ff; --text:#eaf0ff; --accent:#5a78ff;
+      --ok:#22c55e; --err:#ef4444; --border:#263167;
+    }
+    *{box-sizing:border-box}
+    body{
+      margin:0; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto;
+      color:var(--text); background: radial-gradient(1200px 600px at 80% -20%, #1a2354 0%, #0b1020 55%) no-repeat, var(--bg);
+    }
+    .container{
+      max-width:940px; margin:48px auto; padding:0 16px;
+    }
+    .card{
+      background:linear-gradient(180deg, rgba(255,255,255,0.03), rgba(255,255,255,0.01));
+      border:1px solid var(--border);
+      border-radius:20px; padding:24px; box-shadow:0 10px 35px rgba(0,0,0,0.35);
+      backdrop-filter: blur(6px);
+    }
+    h1{font-size:28px; margin:0 0 6px}
+    p.sub{color:var(--muted); margin-top:0}
+    form{
+      display:grid; grid-template-columns: 1fr 180px; gap:12px; margin-top:16px;
+    }
+    .row{display:grid; grid-template-columns: 1fr 220px; gap:12px}
+    input[type="url"], input[type="text"]{
+      width:100%; padding:14px 14px; border-radius:12px; border:1px solid var(--border);
+      background:#0f1530; color:var(--text); outline:none; font-size:15px;
+    }
+    input::placeholder{color:#90a0e8}
+    button{
+      padding:14px 16px; border:none; border-radius:12px; background:var(--accent); color:white;
+      font-weight:600; font-size:15px; cursor:pointer; transition:transform .04s ease;
+    }
+    button:active{ transform: translateY(1px); }
+    .hint{font-size:13px; color:#b9c7ff; margin-top:6px}
+    .status{margin-top:12px; font-size:14px; min-height:22px}
+    .status.ok{color:var(--ok)} .status.err{color:var(--err)}
+    table{width:100%; border-collapse:collapse; margin-top:18px}
+    th, td{padding:12px 10px; border-bottom:1px solid var(--border); text-align:left; font-size:14px}
+    tr:hover td{background:#0e1531}
+    .actions{display:flex; gap:8px}
+    .pill{display:inline-flex; align-items:center; gap:6px; padding:8px 10px; border-radius:999px; background:#0e1531; border:1px solid var(--border); font-size:12px; color:#c7d2ff}
+    .footer{margin-top:14px; color:#a9b8ff; font-size:12px}
+    .grid{display:grid; gap:12px}
+    @media (max-width:720px){
+      form{ grid-template-columns: 1fr }
+      .row{ grid-template-columns: 1fr }
+      button{ width:100% }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="card">
+      <h1>🔗 TinyLinks</h1>
+      <p class="sub">Paste a long URL, optionally pick a custom alias, and get a neat short link.</p>
+
+      <div class="grid">
+        <form id="shorten-form">
+          <div class="row">
+            <input id="url" type="url" placeholder="https://example.com/very/long/link?with=params" required />
+            <input id="alias" type="text" placeholder="Custom alias (letters/numbers, 3-20)" />
+          </div>
+          <button type="submit">Shorten URL</button>
+        </form>
+        <div class="hint">Backend must be running at <span class="pill">http://127.0.0.1:5050</span></div>
+        <div id="status" class="status"></div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:18px;">
+      <div class="row" style="grid-template-columns: 1fr auto;">
+        <h2 style="margin:0">Your Links</h2>
+        <div class="actions">
+          <button id="refresh">Refresh</button>
+          <button id="clear-table" title="Remove all from view (does not delete on server)">Clear Table</button>
+        </div>
+      </div>
+      <table id="links-table">
+        <thead>
+          <tr>
+            <th>Short URL</th>
+            <th>Original</th>
+            <th style="width:190px">Actions</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+      <div class="footer">Tip: Click a short link to open it in a new tab.</div>
+    </div>
+  </div>
+
+<script>
+const API_BASE = 'http://127.0.0.1:5050';
+
+const form = document.getElementById('shorten-form');
+const urlInput = document.getElementById('url');
+const aliasInput = document.getElementById('alias');
+const statusEl = document.getElementById('status');
+const tableBody = document.querySelector('#links-table tbody');
+const refreshBtn = document.getElementById('refresh');
+const clearBtn = document.getElementById('clear-table');
+
+function setStatus(msg, type=''){
+  statusEl.textContent = msg || '';
+  statusEl.className = 'status ' + (type || '');
+}
+
+function rowTemplate(item){
+  const tr = document.createElement('tr');
+
+  const tdShort = document.createElement('td');
+  const a = document.createElement('a');
+  a.href = item.short_url;
+  a.target = '_blank';
+  a.rel = 'noopener';
+  a.textContent = item.short_url;
+  tdShort.appendChild(a);
+
+  const tdLong = document.createElement('td');
+  tdLong.textContent = item.url;
+
+  const tdActions = document.createElement('td');
+  tdActions.className = 'actions';
+
+  const copyBtn = document.createElement('button');
+  copyBtn.textContent = 'Copy';
+  copyBtn.addEventListener('click', async () => {
+    try{
+      await navigator.clipboard.writeText(item.short_url);
+      setStatus('Copied to clipboard ✅', 'ok');
+    }catch(e){
+      setStatus('Copy failed', 'err');
+    }
+  });
+
+  const delBtn = document.createElement('button');
+  delBtn.textContent = 'Delete';
+  delBtn.addEventListener('click', async () => {
+    if(!confirm(`Delete ${item.short_url}?`)) return;
+    try{
+      const res = await fetch(`${API_BASE}/api/${encodeURIComponent(item.code)}`, { method:'DELETE' });
+      if(res.ok){
+        tr.remove();
+        setStatus('Deleted.', 'ok');
+      }else{
+        const j = await res.json().catch(()=>({}));
+        setStatus(j.error || 'Delete failed', 'err');
+      }
+    }catch(e){
+      setStatus('Network error while deleting', 'err');
+    }
+  });
+
+  tdActions.appendChild(copyBtn);
+  tdActions.appendChild(delBtn);
+
+  tr.appendChild(tdShort);
+  tr.appendChild(tdLong);
+  tr.appendChild(tdActions);
+  return tr;
+}
+
+async function loadList(){
+  try{
+    const res = await fetch(`${API_BASE}/api/list`);
+    const data = await res.json();
+    tableBody.innerHTML = '';
+    data.forEach(item => tableBody.appendChild(rowTemplate(item)));
+    if(!data.length){
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 3;
+      td.textContent = 'No links yet — create one above.';
+      tr.appendChild(td);
+      tableBody.appendChild(tr);
+    }
+  }catch(e){
+    setStatus('Could not load list. Is the backend running?', 'err');
+  }
+}
+
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  setStatus('');
+  const url = urlInput.value.trim();
+  const alias = aliasInput.value.trim();
+
+  try{
+    const res = await fetch(`${API_BASE}/api/shorten`, {
+      method:'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ url, alias: alias || undefined })
+    });
+    const data = await res.json();
+    if(!res.ok){
+      setStatus(data.error || 'Failed to shorten', 'err');
+      return;
+    }
+    setStatus('Short link created 🎉', 'ok');
+    urlInput.value = '';
+    aliasInput.value = '';
+    await loadList();
+  }catch(err){
+    setStatus('Network error. Start the backend first.', 'err');
+  }
+});
+
+refreshBtn.addEventListener('click', loadList);
+clearBtn.addEventListener('click', () => { tableBody.innerHTML = ''; });
+
+// Initial
+loadList();
+</script>
+</body>
+</html>
